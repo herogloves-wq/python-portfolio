@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Медовое ранчо</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#172923;color:#f7efd9;font:15px system-ui}header,footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 24px}header strong{font: bold 29px Georgia;color:#ffe4ad}main{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:14px;padding:0 18px}canvas{display:block;width:100%;height:auto;background:#7b9d58;border:1px solid #59785b;border-radius:18px;touch-action:none}aside{padding:18px;background:#253c33;border:1px solid #42604e;border-radius:18px}h2{font:24px Georgia;margin:0 0 10px}button{border:0;border-radius:9px;padding:10px 13px;background:#efbd69;color:#28241a;font-weight:700;cursor:pointer}button:hover{background:#ffda95}button:disabled{opacity:.45;cursor:default}aside button{width:100%;text-align:left;margin:4px 0}small,p{color:#dedcc4}footer{font-size:13px}#touch{display:flex;gap:8px;flex-wrap:wrap}#objective{min-height:42px}#message{min-height:35px}@media(max-width:780px){main{grid-template-columns:1fr}aside{padding:12px}footer{flex-wrap:wrap}}
+</style>
+<header><strong>Медовое ранчо</strong><span id="balance"></span></header>
+<main><canvas id="map" width="1000" height="630" aria-label="Карта ранчо"></canvas><aside>
+<h2>Твоё ранчо</h2><p id="objective"></p><p id="inventory"></p><p id="message" role="status"></p>
+<div id="actions"></div></aside></main>
+<footer><span>WASD / стрелки или клик по земле · E — действие</span><div id="touch"><button id="interact">Действие · E</button></div></footer>
+<script>
+'use strict';
+const goods = {wood:{name:'Доски',price:20,color:'#d89a55'},feed:{name:'Корм',price:15,color:'#f0cf75'},seed:{name:'Семена',price:10,color:'#a9bd6c'}};
+const spots = {
+ shop:{x:773,y:220,label:'Магазин'},loader:{x:818,y:319,label:'Грузчик Лев'},
+ shed:{x:279,y:312,label:'Склад'},works:{x:343,y:189,label:'Стройплощадка'},
+ coop:{x:218,y:478,label:'Курятник'},field:{x:425,y:488,label:'Огород'},
+ market:{x:854,y:509,label:'Рынок'},home:{x:148,y:202,label:'Дом'}
+};
+const key='honey-ranch-v1';
+function inventory(){return {wood:0,feed:0,seed:0};}
+function initial(){return {cash:180,day:1,player:{x:430,y:320},truck:{x:790,y:357,angle:Math.PI/2},order:inventory(),cargo:inventory(),stock:inventory(),built:false,coopFed:false,planted:false,produce:{eggs:0,crop:0},delivered:false};}
+let state=initial();
+try{const saved=JSON.parse(localStorage.getItem(key)); if(saved?.player&&saved?.cargo) state={...state,...saved};}catch{}
+const canvas=document.querySelector('#map'), ctx=canvas.getContext('2d');
+const ui={balance:document.querySelector('#balance'),objective:document.querySelector('#objective'),inventory:document.querySelector('#inventory'),message:document.querySelector('#message'),actions:document.querySelector('#actions')};
+let driving=false, destination=null, panel='', feedback='В магазине тебя ждёт первая закупка.', job=null, last=0, dirty=true;
+const held=new Set();
+const total=items=>Object.values(items).reduce((sum,value)=>sum+value,0);
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const current=()=>driving?state.truck:state.player;
+const capacity=16;
+function save(){try{localStorage.setItem(key,JSON.stringify(state));}catch{}}
+function tell(message){feedback=message; dirty=true;}
+function buy(id){
+ const item=goods[id];
+ if(state.cash<item.price){tell('Не хватает денег.');return;}
+ if(total(state.order)>=40){tell('Площадка выдачи заполнена.');return;}
+ state.cash-=item.price; state.order[id]++; save(); tell(item.name+': товар ждёт на выдаче.');
+}
+function startLoading(){
+ if(job)return;
+ if(distance(state.truck,spots.loader)>112){tell('Подгони пикап к площадке выдачи.');return;}
+ if(!total(state.order)){tell('Площадка выдачи пуста.');return;}
+ if(total(state.cargo)>=capacity){tell('Кузов заполнен.');return;}
+ job={time:0}; destination=null; tell('Лев несёт покупки к пикапу…');
+}
+function loadOne(){
+ const id=Object.keys(goods).find(k=>state.order[k]>0);
+ if(!id||total(state.cargo)>=capacity){job=null;return;}
+ state.order[id]--; state.cargo[id]++; save(); dirty=true;
+ if(!total(state.order)||total(state.cargo)>=capacity){job=null;tell(total(state.order)?'Кузов заполнен. Остальное ждёт на выдаче.':'Лев загрузил все покупки.');}
+}
+function unload(){
+ if(distance(state.truck,spots.shed)>132){tell('Подгони пикап ближе к складу.');return;}
+ if(!total(state.cargo)){tell('Кузов пуст.');return;}
+ for(const id of Object.keys(goods)){state.stock[id]+=state.cargo[id];state.cargo[id]=0;}
+ state.delivered=true;save();tell('Покупки перенесены на склад.');
+}
+function build(){
+ if(state.built)return;
+ if(state.stock.wood<4){tell('Для курятника нужно 4 доски на складе.');return;}
+ state.stock.wood-=4;state.built=true;save();tell('Курятник готов. Теперь можно кормить кур.');
+}
+function feed(){
+ if(!state.built){tell('Сначала построй курятник.');return;}
+ if(state.coopFed){tell('Куры уже накормлены.');return;}
+ if(!state.stock.feed){tell('На складе нет корма.');return;}
+ state.stock.feed--;state.coopFed=true;save();tell('Утром будут яйца.');
+}
+function plant(){
+ if(state.planted){tell('Грядки уже засеяны.');return;}
+ if(!state.stock.seed){tell('На складе нет семян.');return;}
+ state.stock.seed--;state.planted=true;save();tell('Урожай созреет к утру.');
+}
+function sleep(){
+ state.day++;
+ if(state.coopFed)state.produce.eggs+=4;
+ if(state.planted)state.produce.crop+=3;
+ state.coopFed=false;state.planted=false;save();tell('Наступило утро. Проверь продукцию для рынка.');
+}
+function sell(){
+ const revenue=state.produce.eggs*12+state.produce.crop*22;
+ if(!revenue){tell('Пока нечего продавать.');return;}
+ state.cash+=revenue;state.produce={eggs:0,crop:0};save();tell('Выручка: $'+revenue+'.');
+}
+function toggleTruck(){
+ if(job){tell('Подожди, пока грузчик закончит.');return;}
+ if(!driving&&distance(state.player,state.truck)>57){tell('Подойди к пикапу.');return;}
+ if(driving)state.player={x:Math.min(967,state.truck.x+37),y:state.truck.y};
+ driving=!driving;destination=null;panel='';save();tell(driving?'Пикап готов к поездке.':'Ты вышел из пикапа.');
+}
+function nearest(){
+ let best='',minimum=77;
+ for(const [id,spot] of Object.entries(spots)){const d=distance(current(),spot);if(d<minimum){minimum=d;best=id;}}
+ return best;
+}
+function interact(){
+ const near=nearest();
+ if(near){panel=panel===near?'':near;dirty=true;}
+ else if(driving||distance(state.player,state.truck)<57)toggleTruck();
+ else tell('Подойди к зданию, грузчику или пикапу.');
+}
+function button(label,action,disabled=false){
+ const element=document.createElement('button');element.textContent=label;element.disabled=disabled;
+ element.addEventListener('click',action);ui.actions.append(element);
+}
+function refresh(){
+ dirty=false;
+ ui.balance.textContent='День '+state.day+'  ·  $'+state.cash;
+ ui.objective.textContent=!state.delivered?'Купи материалы, попроси Льва загрузить их и отвези к складу.':!state.built?'Построй курятник из четырёх досок.':'Ухаживай за ранчо и продавай урожай и яйца.';
+ ui.inventory.textContent='Выдача '+total(state.order)+' · Кузов '+total(state.cargo)+'/'+capacity+' · Склад: доски '+state.stock.wood+', корм '+state.stock.feed+', семена '+state.stock.seed;
+ ui.message.textContent=feedback;
+ ui.actions.replaceChildren();
+ if(driving||distance(state.player,state.truck)<57)button(driving?'Выйти из пикапа':'Сесть в пикап',toggleTruck,!!job);
+ if(!panel||nearest()!==panel)return;
+ switch(panel){
+ case 'shop': for(const [id,item] of Object.entries(goods)) button(item.name+' · $'+item.price,()=>buy(id),state.cash<item.price);break;
+ case 'loader':button('Лев, загрузи все покупки',startLoading,!!job);break;
+ case 'shed':button('Разгрузить пикап',unload);break;
+ case 'works':button(state.built?'Курятник построен':'Построить курятник · 4 доски',build,state.built);break;
+ case 'coop':button('Покормить кур',feed,state.coopFed);break;
+ case 'field':button('Посеять семена',plant,state.planted);break;
+ case 'home':button('Спать до утра',sleep);break;
+ case 'market':button('Продать яйца и урожай',sell);break;
+ }
+}
+function terrain(){
+ ctx.fillStyle='#829b58';ctx.fillRect(0,0,1000,630);
+ for(let i=0;i<800;i++){
+  const x=(i*307+19)%1000,y=(i*191+13)%630;
+  ctx.fillStyle=i%3?'#9aaa69':'#708b50';ctx.fillRect(x,y,3+i%5,2);
+ }
+ ctx.strokeStyle='#b28b5d';ctx.lineWidth=95;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(-20,354);ctx.bezierCurveTo(288,389,576,317,1030,367);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(830,350);ctx.lineTo(850,627);ctx.stroke();
+ ctx.strokeStyle='#d6b282';ctx.lineWidth=79;ctx.beginPath();ctx.moveTo(-20,354);ctx.bezierCurveTo(288,389,576,317,1030,367);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(830,350);ctx.lineTo(850,627);ctx.stroke();
+ for(const [x,y] of [[54,73],[127,94],[259,76],[404,81],[538,65],[902,85],[953,133],[45,504],[95,564],[527,555],[635,523],[949,562],[690,107],[598,183]]){
+  ctx.fillStyle='#546846';ctx.beginPath();ctx.ellipse(x+10,y+13,24,12,0,0,7);ctx.fill();
+  ctx.fillStyle='#78563b';ctx.fillRect(x-3,y,7,17);
+  ctx.fillStyle='#375941';ctx.beginPath();ctx.arc(x,y-7,22,0,7);ctx.fill();
+  ctx.fillStyle='#567b4a';ctx.beginPath();ctx.arc(x-5,y-13,15,0,7);ctx.fill();
+ }
+}
+function house(x,y,w,h,roof,wall){
+ ctx.fillStyle='#536342';ctx.fillRect(x+10,y+10,w+7,h+12);ctx.fillStyle=wall;ctx.fillRect(x,y,w,h);
+ ctx.fillStyle=roof;ctx.beginPath();ctx.moveTo(x-9,y+9);ctx.lineTo(x+w/2,y-28);ctx.lineTo(x+w+9,y+9);ctx.lineTo(x+w+9,y+19);ctx.lineTo(x-9,y+19);ctx.fill();
+ ctx.fillStyle='#4c392c';ctx.fillRect(x+w*.43,y+h*.54,w*.16,h*.46);
+ ctx.fillStyle='#ead59c';ctx.fillRect(x+13,y+30,18,14);ctx.fillRect(x+w-31,y+30,18,14);
+}
+const background=document.createElement('canvas');background.width=1000;background.height=630;
+function label(x,y,text){
+ ctx.font='600 14px system-ui';ctx.textAlign='center';const width=ctx.measureText(text).width+20;
+ ctx.fillStyle='#233c32';ctx.beginPath();ctx.roundRect(x-width/2,y-12,width,23,8);ctx.fill();
+ ctx.fillStyle='#fff0ca';ctx.fillText(text,x,y+4);
+}
+function person(x,y,shirt){
+ ctx.fillStyle='#263a2b70';ctx.beginPath();ctx.ellipse(x+3,y+8,12,6,0,0,7);ctx.fill();
+ ctx.fillStyle=shirt;ctx.beginPath();ctx.roundRect(x-9,y-7,18,20,5);ctx.fill();
+ ctx.fillStyle='#e8ac78';ctx.beginPath();ctx.arc(x,y-10,7,0,7);ctx.fill();
+ ctx.fillStyle='#d69a4f';ctx.fillRect(x-9,y-16,18,4);
+}
+function crate(x,y,color){ctx.fillStyle='#754d32';ctx.fillRect(x,y,16,12);ctx.fillStyle=color;ctx.fillRect(x,y,14,9);ctx.strokeStyle='#795537';ctx.strokeRect(x+2,y+1,10,7);}
+function render(){
+ ctx.drawImage(background,0,0);
+ if(state.built){house(163,414,110,56,'#a34d3b','#e3b788');for(let i=0;i<3;i++){ctx.fillStyle='#f6deac';ctx.beginPath();ctx.arc(181+i*30,476+Math.sin(i+last/600)*4,5,0,7);ctx.fill();}}
+ if(state.planted){for(let i=0;i<16;i++){ctx.fillStyle='#b8ce69';ctx.beginPath();ctx.arc(370+i%8*16,465+Math.floor(i/8)*20,4,0,7);ctx.fill();}}
+ let n=0;
+ for(const [id,count] of Object.entries(state.order)){for(let i=0;i<count;i++){crate(728+n%7*18,279+Math.floor(n/7)*14,goods[id].color);n++;}}
+ const p=job?Math.sin(job.time/680*Math.PI):0;
+ person(spots.loader.x+(state.truck.x-spots.loader.x)*p,spots.loader.y+(state.truck.y-spots.loader.y)*p,'#cf804b');
+ ctx.save();ctx.translate(state.truck.x,state.truck.y);ctx.rotate(state.truck.angle);ctx.fillStyle='#27352b';
+ for(const x of [-29,17])for(const y of [-21,13])ctx.fillRect(x,y,13,8);
+ ctx.fillStyle='#245e55';ctx.beginPath();ctx.roundRect(-40,-17,80,34,7);ctx.fill();ctx.fillStyle='#29352e';ctx.fillRect(-36,-13,37,26);
+ ctx.fillStyle='#a6d0ba';ctx.fillRect(11,-13,10,26);ctx.fillStyle='#ebb66c';ctx.fillRect(36,-11,5,7);ctx.fillRect(36,4,5,7);
+ n=0;for(const [id,count] of Object.entries(state.cargo)){for(let i=0;i<count;i++){ctx.fillStyle=goods[id].color;ctx.fillRect(-34+n%4*8,-10+Math.floor(n/4)*5,6,4);n++;}}ctx.restore();
+ if(!driving)person(state.player.x,state.player.y,'#477795');
+ for(const [id,s] of Object.entries(spots))label(s.x,s.y+(id==='loader'?25:12),s.label);
+ if(destination){ctx.strokeStyle='#fff1ac';ctx.lineWidth=2;ctx.beginPath();ctx.arc(destination.x,destination.y,8,0,7);ctx.stroke();}
+}
+function frame(now){
+ const dt=Math.min((now-last)/1000,.06);last=now;
+ const p=current(), nearBefore=nearest(), truckBefore=distance(state.player,state.truck)<57;
+ let x=Number(held.has('right'))-Number(held.has('left')),y=Number(held.has('down'))-Number(held.has('up'));
+ if(x||y)destination=null;
+ if(destination){x=destination.x-p.x;y=destination.y-p.y;if(Math.hypot(x,y)<5){destination=null;x=y=0;if(nearest()) {panel=nearest();dirty=true;}save();}}
+ const length=Math.hypot(x,y);
+ if(length&&!(driving&&job)){
+ const step=Math.min((driving?265:158)*dt,destination?length:Infinity);
+ p.x=Math.max(24,Math.min(976,p.x+x/length*step));p.y=Math.max(36,Math.min(601,p.y+y/length*step));
+ if(driving)p.angle=Math.atan2(y,x);
+ }
+ if(job){job.time+=dt*1000;if(job.time>=680){job.time=0;loadOne();}}
+ if(nearBefore!==nearest()||truckBefore!==(distance(state.player,state.truck)<57))dirty=true;
+ if(dirty)refresh();
+ render();requestAnimationFrame(frame);
+}
+terrain();house(89,124,118,69,'#7e4436','#f0c997');house(224,237,113,64,'#756047','#c79b6a');
+house(705,147,144,58,'#884a3a','#ecd4a0');house(788,446,133,56,'#9d7551','#e9bd81');
+ctx.fillStyle='#95724e';ctx.fillRect(356,444,143,69);
+for(let x=365;x<494;x+=16){ctx.fillStyle='#684d34';ctx.fillRect(x,449,6,58);}
+ctx.strokeStyle='#e9cf96';ctx.setLineDash([6,4]);ctx.strokeRect(169,411,108,76);ctx.strokeRect(297,136,98,47);ctx.strokeRect(716,269,147,53);ctx.setLineDash([]);
+background.getContext('2d').drawImage(canvas,0,0);
+const directions={KeyW:'up',ArrowUp:'up',KeyA:'left',ArrowLeft:'left',KeyS:'down',ArrowDown:'down',KeyD:'right',ArrowRight:'right'};
+addEventListener('keydown',event=>{if(directions[event.code]){event.preventDefault();held.add(directions[event.code]);}if(event.code==='KeyE'&&!event.repeat)interact();});
+addEventListener('keyup',event=>{held.delete(directions[event.code]);save();});
+addEventListener('blur',()=>{held.clear();save();});
+canvas.addEventListener('pointerdown',event=>{
+ const rect=canvas.getBoundingClientRect();
+ const goal={x:(event.clientX-rect.left)*1000/rect.width,y:(event.clientY-rect.top)*630/rect.height};
+ goal.x=Math.max(24,Math.min(976,goal.x));goal.y=Math.max(36,Math.min(601,goal.y));
+ destination=goal; panel='';dirty=true;
+});
+document.querySelector('#interact').addEventListener('click',interact);
+requestAnimationFrame(frame);
+</script>
+</html>

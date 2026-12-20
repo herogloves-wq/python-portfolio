@@ -1,10 +1,30 @@
-# Python Scripting Portfolio
+# Development Portfolio
 
-Two small, AI-assisted practice projects for learning Python. Both use the Python standard library and include sample input and output.
+Web applications, browser games, and Python exercises. Each project includes an example of what it does and how to try it.
 
-## Ticket Total Calculator
+## Investor AI
 
-[`ticket_calculator.py`](ticket_calculator.py) asks for the price per ticket and the number of tickets. It checks both inputs and displays the total to two decimal places.
+A Next.js and TypeScript prototype for looking up public companies by ticker. The dashboard displays financial figures and trends from SEC filings and explains a rule-based financial health score. The watchlist is stored in the browser. The company dashboard and API were checked offline with synthetic filings.
+
+[Download the Investor AI source](investor-ai-source.zip). The archive includes a README, setup commands, and a configuration template. Live filing data requires a local SEC contact setting. The AI analysis panel is a prototype placeholder.
+
+## Skill Arena
+
+A browser arcade with a 13-track solo campaign, keyboard and touch controls, and separate Reaction and Memory games. The Node.js server replays ranked inputs to calculate scores, and SQLite stores the leaderboard. In-memory mode starts a clean instance for trying the guest games.
+
+[Download the Skill Arena source](skill-arena-source.zip). The archive includes the browser game, the server, seven automated tests, and startup instructions. The tests passed against the published source snapshot.
+
+## Meadow Ranch
+
+A browser ranch simulation with a Russian-language interface. Drive a pickup, buy supplies, unload cargo into the warehouse, build a chicken coop, and grow crops. Sell eggs and produce at the market and use browser saves to continue later.
+
+[Open the Meadow Ranch file on GitHub](meadow-ranch.html) and use **Download raw file**. Open the downloaded `.html` in a browser. The game runs locally without installation. Move with **WASD**, the **arrow keys**, or a click on the map. Press **E** or use **Действие** to interact.
+
+## Python exercises
+
+### Ticket Total Calculator
+
+[`ticket_calculator.py`](ticket_calculator.py) asks for the price per ticket and the number of tickets, validates both inputs, and displays the total.
 
 ```text
 > python ticket_calculator.py
@@ -13,11 +33,9 @@ How many tickets? 5
 Total cost: 600.00
 ```
 
-The price must be nonnegative. Use a decimal point for cents. The quantity must be a positive whole number.
+### CSV Expense Summary
 
-## CSV Expense Summary
-
-[`csv_expenses.py`](csv_expenses.py) adds up expenses by category and prints the grand total. Try it with [`sample_expenses.csv`](sample_expenses.csv), which contains fictional data.
+[`csv_expenses.py`](csv_expenses.py) totals expenses by category. The UTF-8 input uses the header `category,amount`. Try it with the fictional [`sample_expenses.csv`](sample_expenses.csv).
 
 ```text
 > python csv_expenses.py sample_expenses.csv
@@ -27,8 +45,4 @@ Transit: 6.50
 Grand total: 44.40
 ```
 
-The UTF-8 CSV must start with the header `category,amount`. Use matching capitalization to group rows into the same category, and use a decimal point for amounts with cents.
-
-## Run on Windows
-
-Open a terminal in this folder and run one of the commands above without the `>` prompt. If your Python installation uses `py`, replace `python` with `py`.
+Run the commands without the `>` prompt. If your Windows Python installation uses `py`, replace `python` with `py`.
